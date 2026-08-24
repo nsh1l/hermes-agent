@@ -2843,17 +2843,32 @@ class RelayAdapter(BasePlatformAdapter):
         registry maps ids back to the real strings on the answer.
         """
         if choices and self.descriptor.supports_op("prompt"):
+            choice_values = [str(choice) for choice in choices]
+            is_discord = str(self.descriptor.platform).lower() == "discord"
+            label_limit = 18 if is_discord else 75
             options = [
-                {"id": f"c{i}", "label": str(choice)[:75]}
-                for i, choice in enumerate(choices)
+                {
+                    "id": f"c{i}",
+                    "label": (
+                        choice
+                        if len(choice) <= label_limit
+                        else choice[: label_limit - 1] + "…"
+                    ),
+                }
+                for i, choice in enumerate(choice_values)
             ]
-            options.append({"id": "other", "label": "✏️ Other (type your answer)"})
+            options.append(
+                {
+                    "id": "other",
+                    "label": "✏️ Other" if is_discord else "✏️ Other (type your answer)",
+                }
+            )
             prompt_id = self._mint_prompt(
                 "clarify",
                 {
                     "session_key": session_key,
                     "clarify_id": clarify_id,
-                    "choices": [str(c) for c in choices],
+                    "choices": choice_values,
                     "chat_id": str(chat_id),
                 },
             )

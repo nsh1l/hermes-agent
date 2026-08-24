@@ -93,25 +93,58 @@ class TestClarifyChoiceViewConstruction:
             clarify_id="cidZ",
             allowed_user_ids=set(),
         )
-        # 78 chars + single-char ellipsis in the body, plus "1. " prefix.
-        # Uses U+2026 (…) instead of "..." to fit the 80-char Discord cap.
+        # Includes the "1. " prefix and uses one U+2026 ellipsis.
         first_label = view.children[0].label
         assert first_label.startswith("1. ")
         assert first_label.endswith("\u2026")
-        # Final label total <= 80 (Discord cap on button labels)
-        assert len(first_label) <= 80
+        assert utf16_len(first_label) <= 18
+
+    @pytest.mark.asyncio
+    async def test_mobile_cap_keeps_full_choice_for_callback(self):
+        from tools import clarify_gateway as cm
+
+        _clear_clarify_state()
+        try:
+            full_choice = "日本語の選択肢を十分に長くするためのテキスト"
+            cm.register("cidMobile", "sk-Mobile", "Pick", [full_choice])
+            view = ClarifyChoiceView(
+                choices=[full_choice],
+                clarify_id="cidMobile",
+                allowed_user_ids={"42"},
+            )
+
+            assert all(utf16_len(button.label) <= 18 for button in view.children)
+            assert view.children[-1].label == "✏️ Other"
+
+            interaction = _make_interaction()
+            await view._make_choice_callback(0, full_choice)(interaction)
+
+            with cm._lock:
+                entry = cm._entries["cidMobile"]
+                assert entry.response == full_choice
+                assert entry.event.is_set()
+        finally:
+            _clear_clarify_state()
+
+    def test_mobile_cap_handles_emoji_utf16_boundary(self):
+        view = ClarifyChoiceView(
+            choices=["🐈" * 20],
+            clarify_id="cidEmoji",
+            allowed_user_ids=set(),
+        )
+
+        first_label = view.children[0].label
+        assert first_label.endswith("\u2026")
+        assert utf16_len(first_label) <= 18
+        assert "\ud83d" not in first_label
 
 
     def test_truncates_long_no_space_choice_on_soft_boundary(self):
-        # A long choice with soft boundaries (commas, hyphens) but no spaces
-        # should still cut on a soft boundary, not mid-word. We use an input
-        # where position 76 is NOT a soft boundary — the test only passes
-        # if the renderer actively searches backward for a soft char
-        # rather than blindly cutting at the budget limit.
-        long_choice = "a" * 30 + "-" + "b" * 30 + "-" + "c" * 30 + "-" + "d" * 30
-        # 30a-30b-30c-30d = 30 + 1 + 30 + 1 + 30 + 1 + 30 = 123 chars
-        # Position 76 is 'b' (a mid-word alpha). The renderer must look back
-        # for a '-' to cut on.
+        # A long choice with a soft boundary but no spaces should still cut on
+        # that boundary rather than mid-word. The hyphen is deliberately in the
+        # visible 18-code-unit budget's trailing half, so this checks the
+        # renderer's backward boundary scan instead of a blind hard cut.
+        long_choice = "a" * 8 + "-" + "b" * 100
         view = ClarifyChoiceView(
             choices=[long_choice],
             clarify_id="cidSB",
@@ -119,7 +152,7 @@ class TestClarifyChoiceViewConstruction:
         )
         first_label = view.children[0].label
         assert first_label.endswith("\u2026")
-        assert len(first_label) <= 80
+        assert utf16_len(first_label) <= 18
         body = first_label[len("1. "):].rstrip("\u2026")
         last_char = body[-1]
         assert last_char in {"-", ",", ".", ")", " "}, (

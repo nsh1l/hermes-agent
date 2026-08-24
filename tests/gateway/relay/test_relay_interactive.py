@@ -158,9 +158,35 @@ async def test_clarify_renders_choices_plus_other_with_positional_ids():
     # Positional ids (choice text is arbitrary UTF-8; ids must be callback-safe).
     assert ids == ["c0", "c1", "other"]
     labels = [o["label"] for o in action["options"]]
-    assert labels[0].startswith("staging")
+    assert labels == [
+        "staging — the safe one",
+        "production",
+        "✏️ Other (type your answer)",
+    ]
     state = adapter._pending_prompts[action["prompt_id"]]
     assert state["choices"] == ["staging — the safe one", "production"]
+
+
+@pytest.mark.asyncio
+async def test_discord_clarify_labels_fit_mobile_and_keep_full_choice(monkeypatch):
+    full_choice = "あ" * 24
+    adapter, stub = _adapter(platform="discord")
+    await adapter.send_clarify("c1", "Which?", [full_choice], "cl-mobile", "s")
+
+    action = stub.sent[-1]
+    labels = [option["label"] for option in action["options"]]
+    assert labels == ["あ" * 17 + "…", "✏️ Other"]
+    assert all(len(label) <= 18 for label in labels)
+    assert adapter._pending_prompts[action["prompt_id"]]["choices"] == [full_choice]
+
+    resolved: list[tuple] = []
+    monkeypatch.setattr(
+        "tools.clarify_gateway.resolve_gateway_clarify",
+        lambda cid, response: resolved.append((cid, response)) or True,
+    )
+    event = _event({"prompt_id": action["prompt_id"], "option_id": "c0"})
+    assert await adapter._consume_prompt_response(event) is True
+    assert resolved == [("cl-mobile", full_choice)]
 
 
 # ── the pending-prompt registry ──────────────────────────────────────────

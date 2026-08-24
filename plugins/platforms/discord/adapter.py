@@ -92,6 +92,7 @@ _DISCORD_MODEL_SELECT_CAPACITY = (
     _DISCORD_SELECT_MAX_ROWS - 2
 ) * _DISCORD_SELECT_MAX_OPTIONS
 _DISCORD_BUTTON_LABEL_LIMIT = 80
+_DISCORD_CLARIFY_BUTTON_LABEL_LIMIT = 18
 _DISCORD_ELLIPSIS = "\u2026"
 _DISCORD_NONCONVERSATIONAL_METADATA_KEYS = frozenset({
     "non_conversational",
@@ -7612,7 +7613,7 @@ class DiscordAdapter(BasePlatformAdapter):
         """Render a clarify prompt with one Discord button per choice.
 
         Multi-choice mode (``choices`` non-empty): renders a button per option
-        plus a final "✏️ Other (type answer)" button. Picking "Other" flips
+        plus a final "✏️ Other" button. Picking "Other" flips
         the clarify entry into text-capture mode so the next user message in
         the session becomes the response. Numeric clicks resolve immediately
         via ``resolve_gateway_clarify(clarify_id, choice_text)``.
@@ -9642,11 +9643,9 @@ def _define_discord_view_classes() -> None:
             self.resolved = False
 
             for index, choice in enumerate(self.choices):
-                # Discord button labels are capped at 80 chars. On mobile the
-                # visible width is much narrower (often <40 chars before it
-                # wraps to 2 lines and the second line gets cut off), so we
-                # cap aggressively and cut at a word boundary when possible
-                # to keep the trailing text readable.
+                # Discord buttons allow 80 chars, but mobile clips much earlier.
+                # Keep the whole clarify label (ordinal prefix included) within
+                # the requested 18 UTF-16 code-unit limit.
                 #
                 # Cut strategy (most-preferred to least-preferred):
                 #   1. Last space in the trailing half of the budget
@@ -9655,7 +9654,7 @@ def _define_discord_view_classes() -> None:
                 #      budget (hyphen, comma, period, paren)
                 #   3. Hard cut at the budget limit (last resort)
                 prefix = f"{index + 1}. "
-                budget = _DISCORD_BUTTON_LABEL_LIMIT - utf16_len(prefix)
+                budget = _DISCORD_CLARIFY_BUTTON_LABEL_LIMIT - utf16_len(prefix)
                 if utf16_len(choice) <= budget:
                     label_body = choice
                 else:
@@ -9693,7 +9692,7 @@ def _define_discord_view_classes() -> None:
                 self.add_item(button)
 
             other_btn = discord.ui.Button(
-                label="✏️ Other (type answer)",
+                label="✏️ Other",
                 style=discord.ButtonStyle.secondary,
                 custom_id=f"clarify:{clarify_id}:other",
             )
