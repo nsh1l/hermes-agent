@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional
 import pytest
 
 from gateway.config import PlatformConfig
-from gateway.platforms.base import MessageEvent, MessageType, ProcessingOutcome
+from gateway.platforms.base import MessageEvent, MessageType, ProcessingOutcome, utf16_len
 from gateway.relay.adapter import RelayAdapter
 from gateway.relay.descriptor import CONTRACT_VERSION, CapabilityDescriptor
 from gateway.session import SessionSource
@@ -170,13 +170,23 @@ async def test_clarify_renders_choices_plus_other_with_positional_ids():
 @pytest.mark.asyncio
 async def test_discord_clarify_labels_fit_mobile_and_keep_full_choice(monkeypatch):
     full_choice = "あ" * 24
-    adapter, stub = _adapter(platform="discord")
+    # Regression shape: the relay's primary identity is Telegram while the
+    # target chat is Discord. Clarify UI must use the target chat's descriptor.
+    adapter, stub = _adapter()
+    discord = make_desc(platform="discord", label="Discord", len_unit="chars")
+    adapter._platform_by_chat["c1"] = "discord"
+    monkeypatch.setattr(
+        stub,
+        "descriptor_for_platform",
+        lambda platform: discord if platform == "discord" else None,
+        raising=False,
+    )
     await adapter.send_clarify("c1", "Which?", [full_choice], "cl-mobile", "s")
 
     action = stub.sent[-1]
     labels = [option["label"] for option in action["options"]]
     assert labels == ["あ" * 17 + "…", "✏️ Other"]
-    assert all(len(label) <= 18 for label in labels)
+    assert all(utf16_len(label) <= 18 for label in labels)
     assert adapter._pending_prompts[action["prompt_id"]]["choices"] == [full_choice]
 
     resolved: list[tuple] = []
@@ -187,6 +197,25 @@ async def test_discord_clarify_labels_fit_mobile_and_keep_full_choice(monkeypatc
     event = _event({"prompt_id": action["prompt_id"], "option_id": "c0"})
     assert await adapter._consume_prompt_response(event) is True
     assert resolved == [("cl-mobile", full_choice)]
+
+
+@pytest.mark.asyncio
+async def test_discord_clarify_label_respects_utf16_surrogate_boundaries(monkeypatch):
+    adapter, stub = _adapter()
+    discord = make_desc(platform="discord", label="Discord", len_unit="chars")
+    adapter._platform_by_chat["c1"] = "discord"
+    monkeypatch.setattr(
+        stub,
+        "descriptor_for_platform",
+        lambda platform: discord if platform == "discord" else None,
+        raising=False,
+    )
+
+    await adapter.send_clarify("c1", "Which?", ["🐈" * 20], "cl-emoji", "s")
+
+    label = stub.sent[-1]["options"][0]["label"]
+    assert label == "🐈" * 8 + "…"
+    assert utf16_len(label) <= 18
 
 
 # ── the pending-prompt registry ──────────────────────────────────────────

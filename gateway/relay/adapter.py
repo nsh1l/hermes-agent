@@ -26,7 +26,12 @@ from collections import OrderedDict
 from typing import Any, Callable, Dict, Optional, Tuple, cast
 
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.base import BasePlatformAdapter, MessageEvent, SendResult
+from gateway.platforms.base import (
+    BasePlatformAdapter,
+    MessageEvent,
+    SendResult,
+    _prefix_within_utf16_limit,
+)
 from gateway.relay.descriptor import CapabilityDescriptor
 from gateway.relay.media import RelayMediaClient
 from gateway.relay.transport import RelayTransport
@@ -48,11 +53,24 @@ _RELAY_REVOCATION_MONITOR_TEARDOWN_TIMEOUT_S = 1.0
 # string per entry; sized well above the number of prompts a single gateway can
 # have in flight, and far below anything that matters for memory.
 _RESOLVED_PROMPT_MEMORY = 256
+_DISCORD_CLARIFY_BUTTON_LABEL_LIMIT = 18
 
 
 def _utf16_len(text: str) -> int:
     """Count UTF-16 code units (Telegram's length unit)."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def _truncate_discord_clarify_label(label: str) -> str:
+    """Fit a Relay Discord clarify label in its UTF-16 mobile budget."""
+    if _utf16_len(label) <= _DISCORD_CLARIFY_BUTTON_LABEL_LIMIT:
+        return label
+    return (
+        _prefix_within_utf16_limit(
+            label, _DISCORD_CLARIFY_BUTTON_LABEL_LIMIT - 1
+        )
+        + "…"
+    )
 
 
 # Table-driven length-unit selection from the descriptor's ``len_unit``.
@@ -2844,15 +2862,18 @@ class RelayAdapter(BasePlatformAdapter):
         """
         if choices and self.descriptor.supports_op("prompt"):
             choice_values = [str(choice) for choice in choices]
-            is_discord = str(self.descriptor.platform).lower() == "discord"
-            label_limit = 18 if is_discord else 75
+            is_discord = (
+                self._descriptor_for_chat(chat_id).platform == Platform.DISCORD.value
+            )
             options = [
                 {
                     "id": f"c{i}",
                     "label": (
-                        choice
-                        if len(choice) <= label_limit
-                        else choice[: label_limit - 1] + "…"
+                        _truncate_discord_clarify_label(choice)
+                        if is_discord
+                        else (
+                            choice if len(choice) <= 75 else choice[:74] + "…"
+                        )
                     ),
                 }
                 for i, choice in enumerate(choice_values)
